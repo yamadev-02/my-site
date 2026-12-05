@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Star Catcher</title>
+<style>
+  :root { --bg:#0b1026; --fg:#e8ecff; --accent:#ffd54a; --danger:#ff5a6e; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; display:flex; flex-direction:column; align-items:center;
+         justify-content:center; gap:12px; background:var(--bg); color:var(--fg);
+         font-family: system-ui, "Segoe UI", "Hiragino Sans", sans-serif; padding:16px; }
+  h1 { margin:0; font-size:1.6rem; letter-spacing:.05em; }
+  #hud { display:flex; gap:24px; font-size:1rem; }
+  canvas { width:100%; max-width:480px; aspect-ratio:3/4; background:linear-gradient(#141b44,#0b1026);
+           border-radius:12px; touch-action:none; display:block; }
+  p.help { margin:0; opacity:.7; font-size:.85rem; text-align:center; }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+  <h1>★ Star Catcher</h1>
+  <div id="hud">
+    <span>スコア: <b id="score">0</b></span>
+    <span>ライフ: <b id="lives">3</b></span>
+    <span>ハイスコア: <b id="best">0</b></span>
+  </div>
+  <canvas id="c" width="480" height="640"></canvas>
+  <p class="help">← → キー / マウス / タッチでカゴを動かして★を集めよう。💣に当たるとライフが減るよ。<br>スペース or タップでスタート</p>
+  <p class="help"><a href="../">← トップへ戻る</a></p>
+
+<script>
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+const W = cv.width, H = cv.height;
+const $score = document.getElementById('score');
+const $lives = document.getElementById('lives');
+const $best  = document.getElementById('best');
+
+let best = 0;
+try { best = Number(localStorage.getItem('starCatcherBest')) || 0; } catch (e) {}
+$best.textContent = best;
+
+const player = { x: W/2, y: H-50, w: 80, h: 18, speed: 7 };
+let items, score, lives, state, spawnTimer, elapsed, particles;
+const keys = {};
+
+function reset() {
+  items = []; particles = [];
+  score = 0; lives = 3; spawnTimer = 0; elapsed = 0;
+  player.x = W/2;
+  updateHud();
+}
+
+function updateHud() {
+  $score.textContent = score;
+  $lives.textContent = '❤'.repeat(Math.max(lives,0)) || '0';
+}
+
+function spawn() {
+  const level = 1 + elapsed / 1800;             // だんだん速く・多く
+  const isBomb = Math.random() < Math.min(0.15 + elapsed/12000, 0.4);
+  items.push({
+    x: 20 + Math.random()*(W-40), y: -20,
+    vy: (2 + Math.random()*1.5) * level,
+    r: isBomb ? 14 : 12,
+    type: isBomb ? 'bomb' : (Math.random() < 0.08 ? 'gold' : 'star'),
+    rot: Math.random()*Math.PI
+  });
+}
+
+function burst(x, y, color) {
+  for (let i = 0; i < 12; i++) {
+    const a = Math.random()*Math.PI*2, s = 1 + Math.random()*3;
+    particles.push({ x, y, vx: Math.cos(a)*s, vy: Math.sin(a)*s, life: 30, color });
+  }
+}
+
+function update() {
+  if (state !== 'play') return;
+  elapsed++;
+
+  if (keys.ArrowLeft)  player.x -= player.speed;
+  if (keys.ArrowRight) player.x += player.speed;
+  player.x = Math.max(player.w/2, Math.min(W - player.w/2, player.x));
+
+  spawnTimer--;
+  if (spawnTimer <= 0) {
+    spawn();
+    spawnTimer = Math.max(14, 45 - elapsed/120);
+  }
+
+  for (const it of items) {
+    it.y += it.vy; it.rot += 0.05;
+    const hit = it.y + it.r > player.y - player.h/2 && it.y - it.r < player.y + player.h/2 &&
+                Math.abs(it.x - player.x) < player.w/2 + it.r*0.6;
+    if (hit) {
+      it.dead = true;
+      if (it.type === 'bomb') { lives--; burst(it.x, it.y, '#ff5a6e'); }
+      else { score += it.type === 'gold' ? 5 : 1; burst(it.x, it.y, it.type === 'gold' ? '#ffb300' : '#ffd54a'); }
+      updateHud();
+    } else if (it.y - it.r > H) {
+      it.dead = true;
+    }
+  }
+  items = items.filter(i => !i.dead);
+
+  for (const p of particles) { p.x += p.vx; p.y += p.vy; p.life--; }
+  particles = particles.filter(p => p.life > 0);
+
+  if (lives <= 0) {
+    state = 'over';
+    if (score > best) {
+      best = score; $best.textContent = best;
+      try { localStorage.setItem('starCatcherBest', best); } catch (e) {}
+    }
+  }
+}
+
+function drawStar(x, y, r, rot, color) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(rot);
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const rr = i % 2 ? r*0.45 : r;
+    const a = i * Math.PI/5 - Math.PI/2;
+    ctx.lineTo(Math.cos(a)*rr, Math.sin(a)*rr);
+  }
+  ctx.closePath(); ctx.fillStyle = color; ctx.fill();
+  ctx.restore();
+}
+
+function drawBomb(x, y, r) {
+  ctx.fillStyle = '#2b2b2b';
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI*2); ctx.fill();
+  ctx.strokeStyle = '#ff5a6e'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = '#ffb300';
+  ctx.beginPath(); ctx.arc(x + r*0.6, y - r*0.9, 3, 0, Math.PI*2); ctx.fill();
+}
+
+// 背景の小さな星
+const bgStars = Array.from({length: 60}, () => ({ x: Math.random()*W, y: Math.random()*H, s: Math.random()*1.5+0.5 }));
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(255,255,255,0.5)';
+  for (const s of bgStars) { ctx.fillRect(s.x, s.y, s.s, s.s); }
+
+  for (const it of items) {
+    if (it.type === 'bomb') drawBomb(it.x, it.y, it.r);
+    else drawStar(it.x, it.y, it.r, it.rot, it.type === 'gold' ? '#ffb300' : '#ffd54a');
+  }
+
+  for (const p of particles) {
+    ctx.globalAlpha = p.life / 30; ctx.fillStyle = p.color;
+    ctx.fillRect(p.x, p.y, 3, 3);
+  }
+  ctx.globalAlpha = 1;
+
+  // カゴ
+  ctx.fillStyle = '#7cc4ff';
+  ctx.beginPath();
+  ctx.roundRect(player.x - player.w/2, player.y - player.h/2, player.w, player.h, 6);
+  ctx.fill();
+
+  if (state !== 'play') {
+    ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#e8ecff'; ctx.textAlign = 'center';
+    ctx.font = 'bold 36px system-ui, sans-serif';
+    ctx.fillText(state === 'over' ? 'GAME OVER' : 'STAR CATCHER', W/2, H/2 - 30);
+    ctx.font = '18px system-ui, sans-serif';
+    if (state === 'over') ctx.fillText(`スコア: ${score}`, W/2, H/2 + 10);
+    ctx.fillText('スペース or タップでスタート', W/2, H/2 + 45);
+  }
+}
+
+function loop() { update(); draw(); requestAnimationFrame(loop); }
+
+function start() { if (state !== 'play') { reset(); state = 'play'; } }
+
+addEventListener('keydown', e => {
+  keys[e.key] = true;
+  if (e.code === 'Space') { e.preventDefault(); start(); }
+});
+addEventListener('keyup', e => { keys[e.key] = false; });
+
+function pointerMove(e) {
+  const rect = cv.getBoundingClientRect();
+  player.x = (e.clientX - rect.left) * (W / rect.width);
+}
+cv.addEventListener('pointermove', pointerMove);
+cv.addEventListener('pointerdown', e => { pointerMove(e); start(); });
+
+reset();
+state = 'title';
+loop();
+</script>
+</body>
+</html>
